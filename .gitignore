@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+token.txt
 .bot_control_state.json
 
 # Python / Node / build artifacts

@@ -7,7 +7,10 @@
 #   bash termux.sh status    # cek proses & health
 #   bash termux.sh logs      # tampilkan log terakhir
 #   bash termux.sh stop      # matikan bot
-#   bash termux.sh token     # isi/ganti DISCORD_TOKEN
+#   bash termux.sh token     # buka token.txt untuk isi/ganti DISCORD_TOKEN
+#
+# Token Discord diisi sendiri di file token.txt (hanya ada di HP, tidak ke GitHub).
+# requirements.txt HANYA berisi nama library Python, BUKAN tempat token.
 
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
@@ -15,12 +18,67 @@ DIR="$PWD"
 PID_FILE="$DIR/bot.pid"
 LOG_DIR="$DIR/logs"
 LOG_FILE="$LOG_DIR/bot.log"
+TOKEN_FILE="$DIR/token.txt"
 LUNE_BIN="$DIR/.tools/lune-0.10.5/lune"
 PYLIB="$DIR/deps/_pylib"
 PORT="${PORT:-3000}"
 
 say() { printf '[termux] %s\n' "$*"; }
 die() { printf '[termux] ERROR: %s\n' "$*" >&2; exit 1; }
+
+ensure_token_file() {
+  if [ ! -f "$TOKEN_FILE" ]; then
+    cat > "$TOKEN_FILE" <<'EOF'
+# ============================================================
+# TEMPAT ISI TOKEN BOT DISCORD (khusus HP kamu, JANGAN upload ke GitHub)
+# ============================================================
+# Cara: hapus tanda ... di baris bawah, tempel token kamu di antara tanda kutip,
+# lalu simpan (Ctrl+O -> Enter -> Ctrl+X). Setelah itu jalankan:
+#   bash termux.sh restart
+#
+DISCORD_TOKEN="..."
+EOF
+    chmod 600 "$TOKEN_FILE"
+    say "File token.txt dibuat. Isi token kamu di file itu, lalu: bash termux.sh restart"
+  fi
+}
+
+read_token_file() {
+  python3 - "$TOKEN_FILE" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+try:
+    lines = p.read_text(encoding="utf-8").splitlines()
+except OSError:
+    sys.exit(0)
+for raw in lines:
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    if key.strip() != "DISCORD_TOKEN":
+        continue
+    value = value.strip().strip('"').strip("'").strip()
+    if value and value != "...":
+        print(value)
+    break
+PY
+}
+
+write_env_token() {
+  python3 - "$1" <<'PY'
+import sys
+from pathlib import Path
+p = Path(".env")
+token = sys.argv[1].strip().replace("\\", "\\\\").replace('"', '\\"')
+lines = [l for l in p.read_text(encoding="utf-8").splitlines()
+         if not l.strip().startswith("DISCORD_TOKEN=")]
+lines.append(f'DISCORD_TOKEN="{token}"')
+p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+  chmod 600 "$DIR/.env"
+}
 
 current_branch() {
   if [ -n "${KENV1_BRANCH:-}" ]; then echo "$KENV1_BRANCH"; return; fi
@@ -31,9 +89,15 @@ ensure_env_file() {
   if [ ! -f "$DIR/.env" ]; then
     printf 'DISCORD_TOKEN=""\n' > "$DIR/.env"
     chmod 600 "$DIR/.env"
-    say ".env dibuat. Isi DISCORD_TOKEN dengan: bash termux.sh token"
   fi
   chmod 600 "$DIR/.env" 2>/dev/null || true
+  ensure_token_file
+  local token
+  token="$(read_token_file || true)"
+  if [ -n "$token" ]; then
+    write_env_token "$token"
+    say "Token dari token.txt sudah diterapkan ke .env."
+  fi
 }
 
 sync_github() {
@@ -45,7 +109,7 @@ sync_github() {
   git fetch origin "$branch" || die "Gagal fetch dari GitHub (cek koneksi/remote)."
   git reset --hard "origin/$branch" >/dev/null
   ensure_env_file
-  say "Sinkron selesai (.env, deps/_pylib, log, dan binary Lune lokal tetap aman)."
+  say "Sinkron selesai (token.txt, .env, deps/_pylib, log, dan Lune lokal tetap aman)."
 }
 
 setup_python_deps() {
@@ -196,21 +260,18 @@ cmd_restart() {
 
 cmd_token() {
   ensure_env_file
-  printf 'Masukkan DISCORD_TOKEN (tidak ditampilkan): '
-  read -rs token
-  printf '\n'
-  [ -n "$token" ] || die "Token kosong"
-  python3 - "$token" <<'PY'
-import sys
-from pathlib import Path
-p = Path(".env")
-token = sys.argv[1].strip().replace("\\", "\\\\").replace('"', '\\"')
-lines = [l for l in p.read_text().splitlines() if not l.strip().startswith("DISCORD_TOKEN=")]
-lines.append(f'DISCORD_TOKEN="{token}"')
-p.write_text("\n".join(lines) + "\n")
-PY
-  chmod 600 "$DIR/.env"
-  say "DISCORD_TOKEN disimpan. Jalankan: bash termux.sh restart"
+  local editor="${EDITOR:-nano}"
+  command -v "$editor" >/dev/null || editor="vi"
+  say "Membuka token.txt — tempel token di dalam tanda kutip, simpan (Ctrl+O, Enter, Ctrl+X)"
+  "$editor" "$TOKEN_FILE" || true
+  local token
+  token="$(read_token_file || true)"
+  if [ -z "$token" ]; then
+    say "Token belum diisi (masih '...' atau kosong)."
+    return 0
+  fi
+  write_env_token "$token"
+  say "DISCORD_TOKEN tersimpan. Jalankan: bash termux.sh restart"
 }
 
 case "${1:-restart}" in
