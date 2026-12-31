@@ -85,7 +85,19 @@ def _memory_mb() -> int:
 
 
 def _lune_ready() -> bool:
-    return LUNE_BIN.is_file() and os.access(LUNE_BIN, os.X_OK)
+    if not (LUNE_BIN.is_file() and os.access(LUNE_BIN, os.X_OK)):
+        return False
+    try:
+        with LUNE_BIN.open("rb") as handle:
+            head = handle.read(20)
+        if head.startswith(b"#!"):
+            return True
+        if len(head) < 20 or head[:4] != b"\x7fELF" or head[4] != 2:
+            return False
+        want = {"x86_64": 62, "amd64": 62, "aarch64": 183, "arm64": 183}.get(platform.machine().lower())
+        return want is not None and int.from_bytes(head[18:20], "little") == want
+    except OSError:
+        return False
 
 
 def append_log(message: str, source: str = "supervisor", level: str = "info") -> None:

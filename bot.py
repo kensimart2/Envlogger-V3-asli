@@ -31,6 +31,7 @@ import json
 import zipfile
 import aiohttp
 import datetime
+import platform
 from discord.ext import commands
 from source_guard import verify_engine_files
 import renamer
@@ -616,10 +617,24 @@ _LUA_SANDBOX_E = (
     'end'
 )
 
+def _lune_matches_host(path: str) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(20)
+        if head.startswith(b"#!"):
+            return True
+        if len(head) < 20 or head[:4] != b"\x7fELF" or head[4] != 2:
+            return False
+        want = {"x86_64": 62, "amd64": 62, "aarch64": 183, "arm64": 183}.get(platform.machine().lower())
+        return want is not None and int.from_bytes(head[18:20], "little") == want
+    except OSError:
+        return False
+
+
 def _build_lua_cmd() -> tuple[list[str], str]:
     if LUNE_ACTIVE:
         if (os.path.isfile(LUNE_RUNNER_PY) and os.path.isfile(LUNE_BIN)
-                and os.access(LUNE_BIN, os.X_OK)):
+                and os.access(LUNE_BIN, os.X_OK) and _lune_matches_host(LUNE_BIN)):
             return [sys.executable, LUNE_RUNNER_PY], "Lune 0.10.5 / Luau [subprocess]"
     if LUA_NATIVE_ACTIVE and os.path.isfile(LUA_NATIVE_RUNNER) and os.access(LUA_NATIVE_RUNNER, os.X_OK):
         os.environ["LUA_NATIVE_ENGINE"] = "1"

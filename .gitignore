@@ -1,0 +1,24 @@
+# Local secrets / runtime state (NEVER commit)
+.env
+.env.*
+!.env.example
+.bot_control_state.json
+
+# Python / Node / build artifacts
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+dist/
+.pytest_cache/
+
+# Auto-installed Python packages (keep deps/api/ data tracked)
+deps/_pylib/
+
+# Per-device Lune binary (downloaded for the host architecture)
+.tools/lune-0.10.5/lune
+
+# Logs & pid
+logs/
+*.log
+bot.pid

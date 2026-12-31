@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# kenV3 | envlogger - kontrol bot di Termux
+# GitHub = sumber kebenaran; .env (token) & dependensi lokal TIDAK pernah ditimpa.
+#
+#   bash termux.sh setup     # instalasi pertama kali
+#   bash termux.sh restart   # ambil update GitHub + restart bot (perintah harian)
+#   bash termux.sh status    # cek proses & health
+#   bash termux.sh logs      # tampilkan log terakhir
+#   bash termux.sh stop      # matikan bot
+#   bash termux.sh token     # isi/ganti DISCORD_TOKEN
+
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+DIR="$PWD"
+PID_FILE="$DIR/bot.pid"
+LOG_DIR="$DIR/logs"
+LOG_FILE="$LOG_DIR/bot.log"
+LUNE_BIN="$DIR/.tools/lune-0.10.5/lune"
+PYLIB="$DIR/deps/_pylib"
+PORT="${PORT:-3000}"
+
+say() { printf '[termux] %s\n' "$*"; }
+die() { printf '[termux] ERROR: %s\n' "$*" >&2; exit 1; }
+
+current_branch() {
+  if [ -n "${KENV1_BRANCH:-}" ]; then echo "$KENV1_BRANCH"; return; fi
+  git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null | sed 's|^origin/||' || true
+}
+
+ensure_env_file() {
+  if [ ! -f "$DIR/.env" ]; then
+    printf 'DISCORD_TOKEN=""\n' > "$DIR/.env"
+    chmod 600 "$DIR/.env"
+    say ".env dibuat. Isi DISCORD_TOKEN dengan: bash termux.sh token"
+  fi
+  chmod 600 "$DIR/.env" 2>/dev/null || true
+}
+
+sync_github() {
+  command -v git >/dev/null || die "git belum terpasang: pkg install -y git"
+  local branch
+  branch="$(current_branch)"
+  [ -n "$branch" ] || branch="main"
+  say "Mengambil update dari GitHub (origin/$branch)..."
+  git fetch origin "$branch" || die "Gagal fetch dari GitHub (cek koneksi/remote)."
+  git reset --hard "origin/$branch" >/dev/null
+  ensure_env_file
+  say "Sinkron selesai (.env, deps/_pylib, log, dan binary Lune lokal tetap aman)."
+}
+
+setup_python_deps() {
+  command -v python3 >/dev/null || die "python3 belum terpasang: pkg install -y python"
+  if [ ! -f "$PYLIB/discord/__init__.py" ] || [ ! -f "$PYLIB/lupa/__init__.py" ] || [ "${1:-}" = "--force" ]; then
+    say "Memasang dependensi Python ke deps/_pylib (deps/api tidak disentuh)..."
+    python3 -m pip install --no-cache-dir --upgrade --target "$PYLIB" -r "$DIR/requirements.txt" \
+      || die "Gagal pasang requirements.txt (coba: pkg install -y clang make python)"
+  fi
+}
+
+lune_arch_matches() {
+  [ -f "$LUNE_BIN" ] && [ -x "$LUNE_BIN" ] || return 1
+  python3 - "$LUNE_BIN" <<'PY'
+import platform, sys
+with open(sys.argv[1], "rb") as f:
+    h = f.read(20)
+if h.startswith(b"#!"):
+    sys.exit(0)
+want = {"x86_64": 62, "amd64": 62, "aarch64": 183, "arm64": 183}.get(platform.machine().lower())
+sys.exit(0 if len(h) >= 20 and h[:4] == b"\x7fELF" and h[4] == 2
+         and want is not None and int.from_bytes(h[18:20], "little") == want else 1)
+PY
+}
+
+setup_lune() {
+  local arch lune_arch url tmp
+  if lune_arch_matches && "$LUNE_BIN" --version >/dev/null 2>&1; then
+    say "Lune sudah sesuai perangkat."
+    return 0
+  fi
+
+  case "$(uname -m)" in
+    aarch64|arm64) lune_arch="aarch64" ;;
+    x86_64|amd64)  lune_arch="x86_64" ;;
+    *) die "Arsitektur $(uname -m) tidak didukung" ;;
+  esac
+  arch="$lune_arch"
+  url="https://github.com/lune-org/lune/releases/download/v0.10.5/lune-0.10.5-linux-$arch.zip"
+  tmp="$(mktemp /tmp/kenv1-lune-XXXXXX.zip)"
+  say "Mengunduh Lune 0.10.5 ($arch)..."
+  curl -fLsS -o "$tmp" "$url" || { rm -f "$tmp"; die "Gagal unduh Lune"; }
+  mkdir -p "$DIR/.tools/lune-0.10.5"
+  unzip -oq "$tmp" -d "$DIR/.tools/lune-0.10.5" || { rm -f "$tmp"; die "Gagal ekstrak Lune"; }
+  rm -f "$tmp"
+  chmod +x "$LUNE_BIN"
+
+  if "$LUNE_BIN" --version >/dev/null 2>&1; then
+    say "Lune siap."
+    return 0
+  fi
+
+  # Termux memakai bionic; binary Linux membutuhkan glibc-termux.
+  local loader="${PREFIX:-}/glibc/lib/ld-linux-aarch64.so.1"
+  if [ "$arch" = "aarch64" ] && [ -f "$loader" ]; then
+    say "Membuat wrapper glibc-termux untuk Lune..."
+    mv -f "$LUNE_BIN" "$DIR/.tools/lune-0.10.5/lune.bin"
+    cat > "$LUNE_BIN" <<EOF
+#!${PREFIX:-/data/data/com.termux/files/usr}/bin/sh
+exec "$loader" --library-path "${PREFIX:-}/glibc/lib" "$DIR/.tools/lune-0.10.5/lune.bin" "\$@"
+EOF
+    chmod +x "$LUNE_BIN"
+    if "$LUNE_BIN" --version >/dev/null 2>&1; then
+      say "Lune siap via glibc-termux."
+      return 0
+    fi
+  fi
+
+  say "WARNING: Lune tidak bisa dijalankan di perangkat ini; memakai fallback Lua (Lupa)."
+  if ! grep -q '^FORCE_LUPA=' "$DIR/.env"; then
+    printf 'FORCE_LUPA="1"\n' >> "$DIR/.env"
+  fi
+}
+
+is_running() {
+  [ -f "$PID_FILE" ] || return 1
+  local pid
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+stop_bot() {
+  if is_running; then
+    local pid
+    pid="$(cat "$PID_FILE")"
+    say "Menghentikan supervisor (PID $pid)..."
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  # Pastikan tidak ada supervisor lama yang menyisakan port 3000 / mutex 48290
+  for pid in $(pgrep -f "^[^ ]*python3? .*${DIR}/main.py" 2>/dev/null || true); do
+    [ "$pid" = "$$" ] && continue
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  rm -f "$PID_FILE"
+}
+
+start_bot() {
+  mkdir -p "$LOG_DIR"
+  ensure_env_file
+  say "Menjalankan main.py di latar belakang (panel http://127.0.0.1:$PORT)..."
+  nohup python3 -u "$DIR/main.py" >> "$LOG_FILE" 2>&1 &
+  echo "$!" > "$PID_FILE"
+  local i ok=0
+  for i in $(seq 1 30); do
+    if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+      say "Proses berhenti. Cek: bash termux.sh logs"
+      return 1
+    fi
+    if python3 - "$PORT" <<'PY' 2>/dev/null
+import sys, urllib.request
+urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/health", timeout=1).read()
+PY
+    then ok=1; break; fi
+    sleep 1
+  done
+  if [ "$ok" = "1" ]; then
+    say "BOT ONLINE (PID $(cat "$PID_FILE"), health OK). Log: logs/bot.log"
+  else
+    say "WARNING: health belum OK setelah 30s. Cek: bash termux.sh logs"
+  fi
+}
+
+cmd_setup() {
+  if [ -n "${PREFIX:-}" ]; then
+    say "Memasang paket Termux..."
+    pkg install -y python git curl unzip clang make >/dev/null
+    termux-setup-storage 2>/dev/null || true
+  fi
+  ensure_env_file
+  sync_github
+  setup_python_deps --force
+  setup_lune
+  start_bot
+}
+
+cmd_restart() {
+  sync_github
+  setup_python_deps
+  setup_lune
+  stop_bot
+  start_bot
+}
+
+cmd_token() {
+  ensure_env_file
+  printf 'Masukkan DISCORD_TOKEN (tidak ditampilkan): '
+  read -rs token
+  printf '\n'
+  [ -n "$token" ] || die "Token kosong"
+  python3 - "$token" <<'PY'
+import sys
+from pathlib import Path
+p = Path(".env")
+token = sys.argv[1].strip().replace("\\", "\\\\").replace('"', '\\"')
+lines = [l for l in p.read_text().splitlines() if not l.strip().startswith("DISCORD_TOKEN=")]
+lines.append(f'DISCORD_TOKEN="{token}"')
+p.write_text("\n".join(lines) + "\n")
+PY
+  chmod 600 "$DIR/.env"
+  say "DISCORD_TOKEN disimpan. Jalankan: bash termux.sh restart"
+}
+
+case "${1:-restart}" in
+  setup)   cmd_setup ;;
+  restart) cmd_restart ;;
+  start)   is_running && say "Sudah jalan (PID $(cat "$PID_FILE"))" || start_bot ;;
+  stop)    stop_bot; say "Bot dimatikan." ;;
+  status)  if is_running; then
+             say "RUNNING (PID $(cat "$PID_FILE"))"
+             curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null && printf '\n' || say "health tidak respon"
+           else say "STOPPED"; fi ;;
+  logs)    tail -n 80 "${LOG_FILE:-$DIR/logs/bot.log}" ;;
+  token)   cmd_token ;;
+  *)       die "Perintah tidak dikenal: $1 (setup|restart|start|stop|status|logs|token)" ;;
+esac
