@@ -5,6 +5,7 @@ import fcntl
 import importlib
 import json
 import os
+import platform
 import shutil
 import signal
 import socket
@@ -23,8 +24,28 @@ BASE_DIR = Path(__file__).resolve().parent
 _RUNTIME_FALLBACK_DIR = Path(os.environ.get("KENV1_RUNTIME_DIR") or (Path(tempfile.gettempdir()) / "kenv1_runtime"))
 _DEPS_ENV = os.environ.get("KENV1_DEPS_DIR", "").strip()
 DEPS_DIR = Path(_DEPS_ENV) if _DEPS_ENV else (BASE_DIR / "deps" if os.access(BASE_DIR, os.W_OK) else _RUNTIME_FALLBACK_DIR / "deps")
-if DEPS_DIR.exists() and str(DEPS_DIR) not in sys.path:
-    sys.path.insert(0, str(DEPS_DIR))
+PIP_TARGET_DIR = DEPS_DIR / "_pylib"
+for _dep_path in (DEPS_DIR, PIP_TARGET_DIR):
+    if _dep_path.exists() and str(_dep_path) not in sys.path:
+        sys.path.insert(0, str(_dep_path))
+
+
+def _lune_usable(path: Path) -> bool:
+    """Return True when the Lune binary matches this host's CPU architecture."""
+    try:
+        if not (path.is_file() and os.access(path, os.X_OK)):
+            return False
+        with path.open("rb") as handle:
+            head = handle.read(20)
+        if head.startswith(b"\x7fELF"):
+            if len(head) < 20 or head[4] != 2:  # ELF64 only
+                return False
+            expected = {"x86_64": 62, "amd64": 62, "aarch64": 183, "arm64": 183}
+            want = expected.get(platform.machine().lower())
+            return want is not None and int.from_bytes(head[18:20], "little") == want
+        return head.startswith(b"#!")  # per-device wrapper script (e.g. glibc-termux)
+    except OSError:
+        return False
 
 BOT_FILE = BASE_DIR / "bot.py"
 CONTROL_STATE_FILE = BASE_DIR / ".bot_control_state.json"
@@ -207,10 +228,10 @@ def ensure_runtime_dependencies(log_fn: Callable[[str, str], None] | None = None
             needs_pip = True
 
         if needs_pip and req_file.is_file():
-            emit(f"[supervisor] Memulihkan dependensi Python ke {DEPS_DIR}...", "info")
+            emit(f"[supervisor] Memulihkan dependensi Python ke {PIP_TARGET_DIR}...", "info")
             try:
-                shutil.rmtree(DEPS_DIR, ignore_errors=True)
-                DEPS_DIR.mkdir(parents=True, exist_ok=True)
+                shutil.rmtree(PIP_TARGET_DIR, ignore_errors=True)
+                PIP_TARGET_DIR.mkdir(parents=True, exist_ok=True)
                 env = os.environ.copy()
                 pip_check = subprocess.run(
                     [sys.executable, "-m", "pip", "--version"],
@@ -232,14 +253,14 @@ def ensure_runtime_dependencies(log_fn: Callable[[str, str], None] | None = None
                 subprocess.run(
                     [
                         sys.executable, "-m", "pip", "install",
-                        "--no-cache-dir", "--upgrade", "--target", str(DEPS_DIR),
+                        "--no-cache-dir", "--upgrade", "--target", str(PIP_TARGET_DIR),
                         "-r", str(req_file),
                     ],
                     env=env,
                     check=True,
                 )
-                if str(DEPS_DIR) not in sys.path:
-                    sys.path.insert(0, str(DEPS_DIR))
+                if str(PIP_TARGET_DIR) not in sys.path:
+                    sys.path.insert(0, str(PIP_TARGET_DIR))
                 importlib.invalidate_caches()
                 for mod_name in list(sys.modules):
                     if mod_name == "discord" or mod_name.startswith(("discord.", "aiohttp", "lupa")):
@@ -255,11 +276,10 @@ def ensure_runtime_dependencies(log_fn: Callable[[str, str], None] | None = None
             lune_bin = BASE_DIR / ".tools" / "lune-0.10.5" / "lune"
         else:
             lune_bin = _RUNTIME_FALLBACK_DIR / ".tools" / "lune-0.10.5" / "lune"
-        if not (lune_bin.is_file() and os.access(lune_bin, os.X_OK)):
+        if not _lune_usable(lune_bin):
             emit("[supervisor] Memulihkan runtime Lune 0.10.5...", "info")
             try:
-                import platform as _plat
-                arch = _plat.machine().lower()
+                arch = platform.machine().lower()
                 lune_arch = "aarch64" if arch in {"aarch64", "arm64"} else "x86_64"
                 lune_bin.parent.mkdir(parents=True, exist_ok=True)
                 lune_zip = Path(tempfile.gettempdir()) / f"kenv1_lune_{lune_arch}_{os.getpid()}.zip"
