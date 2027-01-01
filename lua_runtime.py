@@ -4,8 +4,9 @@ import os
 import sys
 
 _DEPS_PATH = os.environ.get("KENV1_DEPS_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "deps")
-if os.path.isdir(_DEPS_PATH) and _DEPS_PATH not in sys.path:
-    sys.path.insert(0, _DEPS_PATH)
+for _dep_entry in (_DEPS_PATH, os.path.join(_DEPS_PATH, "_pylib")):
+    if os.path.isdir(_dep_entry) and _dep_entry not in sys.path:
+        sys.path.insert(0, _dep_entry)
 
 import shutil
 

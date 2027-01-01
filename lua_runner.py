@@ -6,8 +6,9 @@ import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _cand in [os.environ.get("KENV1_DEPS_DIR") or "", os.path.join(_HERE, "deps"), "/app/applet/deps", "/app/deps"]:
-    if _cand and os.path.isdir(_cand) and _cand not in sys.path:
-        sys.path.insert(0, _cand)
+    for _entry in (_cand, os.path.join(_cand, "_pylib")):
+        if _entry and os.path.isdir(_entry) and _entry not in sys.path:
+            sys.path.insert(0, _entry)
 
 import tempfile
 import traceback
