@@ -18,6 +18,7 @@ deps/_pylib/
 
 # Per-device Lune binary (downloaded for the host architecture)
 .tools/lune-0.10.5/lune
+.tools/tmp/
 
 # Logs & pid
 logs/

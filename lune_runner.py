@@ -11,6 +11,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from lua_runner import _filter_output_lines
@@ -37,7 +38,7 @@ def _terminate_child(_signum: int, _frame: object) -> None:
 
 
 def _minimal_environment() -> dict[str, str]:
-    root = "/tmp/lune-runner-home"
+    root = os.path.join(tempfile.gettempdir(), "lune-runner-home")
     os.makedirs(root, exist_ok=True)
     return {
         "HOME": root,

@@ -133,6 +133,7 @@ termux-wake-lock
 |---|---|
 | `Gagal fetch dari GitHub` | Cek internet, lalu `git remote -v`; pastikan remote `origin` benar |
 | `LoginFailure` / bot tidak masuk | Token salah/cabut → `bash termux.sh token`, isi ulang, `bash termux.sh restart` |
+| `mktemp: failed to create file via template '/tmp/...'` | Skrip sekarang otomatis memakai `$PREFIX/tmp` atau `.tools/tmp`; jalankan `bash termux.sh restart` (tidak perlu setup ulang) |
 | Error install `lupa` / `clang` | `pkg install -y clang make python`, lalu `bash termux.sh restart` |
 | Panel tidak bisa dibuka | Cek `bash termux.sh status`; port default `3000` |
 | Mau paksa branch tertentu | `KENV1_BRANCH=main bash termux.sh restart` |

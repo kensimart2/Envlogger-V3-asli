@@ -26,6 +26,19 @@ PORT="${PORT:-3000}"
 say() { printf '[termux] %s\n' "$*"; }
 die() { printf '[termux] ERROR: %s\n' "$*" >&2; exit 1; }
 
+# Di Termux "/tmp" kadang tidak ada / rusak; pilih folder tmp yang benar-benar bisa ditulis.
+pick_tmp_dir() {
+  local d
+  for d in "${TMPDIR:-}" "${PREFIX:-}/tmp" "$DIR/.tools/tmp" "/tmp"; do
+    [ -n "$d" ] || continue
+    if mkdir -p "$d" 2>/dev/null && [ -w "$d" ]; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+  done
+  die "Tidak ada direktori sementara yang bisa ditulis (TMPDIR, \$PREFIX/tmp, .tools/tmp)"
+}
+
 ensure_token_file() {
   if [ ! -f "$TOKEN_FILE" ]; then
     cat > "$TOKEN_FILE" <<'EOF'
@@ -149,7 +162,9 @@ setup_lune() {
   esac
   arch="$lune_arch"
   url="https://github.com/lune-org/lune/releases/download/v0.10.5/lune-0.10.5-linux-$arch.zip"
-  tmp="$(mktemp /tmp/kenv1-lune-XXXXXX.zip)"
+  tmp_dir="$(pick_tmp_dir)"
+  mkdir -p "$tmp_dir"
+  tmp="$tmp_dir/kenv1-lune-$$.zip"
   say "Mengunduh Lune 0.10.5 ($arch)..."
   curl -fLsS -o "$tmp" "$url" || { rm -f "$tmp"; die "Gagal unduh Lune"; }
   mkdir -p "$DIR/.tools/lune-0.10.5"
@@ -214,7 +229,8 @@ stop_bot() {
 start_bot() {
   mkdir -p "$LOG_DIR"
   ensure_env_file
-  say "Menjalankan main.py di latar belakang (panel http://127.0.0.1:$PORT)..."
+  export TMPDIR="$(pick_tmp_dir)"
+  say "Menjalankan main.py di latar belakang (TMPDIR=$TMPDIR, panel http://127.0.0.1:$PORT)..."
   nohup python3 -u "$DIR/main.py" >> "$LOG_FILE" 2>&1 &
   echo "$!" > "$PID_FILE"
   local i ok=0

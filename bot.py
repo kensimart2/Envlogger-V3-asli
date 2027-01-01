@@ -749,7 +749,7 @@ _LAST_EVENT_TS = time.time()
 
 # Denyut nadi untuk supervisor: ditulis tiap 5 detik. Kalau file ini basi,
 # artinya event loop bot macet dan watchdog boleh me-restart.
-HEARTBEAT_PATH = os.environ.get("KENV1_HEARTBEAT", "/tmp/kenv1-bot-heartbeat")
+HEARTBEAT_PATH = os.environ.get("KENV1_HEARTBEAT", os.path.join(tempfile.gettempdir(), "kenv1-bot-heartbeat"))
 _GATEWAY_DOWN_SINCE = None
 _GATEWAY_NOT_READY_SINCE = None
 GATEWAY_DISCONNECT_LIMIT = 120  # detik putus total sebelum bot keluar
