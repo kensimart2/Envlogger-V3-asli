@@ -310,7 +310,6 @@ case "${1:-restart}" in
   stop)    stop_bot; say "Bot dimatikan." ;;
   status)  if is_running; then
              say "SUPERVISOR RUNNING (PID $(cat "$PID_FILE"))"
-             local health
              health="$(curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null || true)"
              if [ "$health" = "OK" ]; then
                say "DISCORD: ONLINE (health OK)"

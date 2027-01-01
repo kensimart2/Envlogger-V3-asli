@@ -437,6 +437,11 @@ class BotSupervisor:
         child_env = dict(effective_env)
         child_env["KENV1_SUPERVISOR_SUBPROCESS"] = "1"
         child_env["PYTHONUNBUFFERED"] = "1"
+        _pp_parts = [str(PIP_TARGET_DIR), str(DEPS_DIR)]
+        _existing_pp = child_env.get("PYTHONPATH", "").strip()
+        if _existing_pp:
+            _pp_parts.append(_existing_pp)
+        child_env["PYTHONPATH"] = os.pathsep.join(_pp_parts)
         eff_token, token_source = resolve_token_metadata()
         token_configured = bool(eff_token)
 

@@ -2,12 +2,13 @@ import sys
 import os
 
 _DEPS_PATH = os.environ.get("KENV1_DEPS_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "deps")
-if os.path.isdir(_DEPS_PATH):
-    if _DEPS_PATH not in sys.path:
-        sys.path.insert(0, _DEPS_PATH)
-    cur_pp = os.environ.get("PYTHONPATH", "")
-    if _DEPS_PATH not in cur_pp:
-        os.environ["PYTHONPATH"] = f"{_DEPS_PATH}:{cur_pp}" if cur_pp else _DEPS_PATH
+for _dep_entry in (_DEPS_PATH, os.path.join(_DEPS_PATH, "_pylib")):
+    if os.path.isdir(_dep_entry):
+        if _dep_entry not in sys.path:
+            sys.path.insert(0, _dep_entry)
+        cur_pp = os.environ.get("PYTHONPATH", "")
+        if _dep_entry not in cur_pp:
+            os.environ["PYTHONPATH"] = f"{_dep_entry}:{cur_pp}" if cur_pp else _dep_entry
 
 import discord
 import re
