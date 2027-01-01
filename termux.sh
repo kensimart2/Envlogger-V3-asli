@@ -253,15 +253,16 @@ start_bot() {
     fi
     if python3 - "$PORT" <<'PY' 2>/dev/null
 import sys, urllib.request
-urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/health", timeout=1).read()
+body = urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/health", timeout=1).read().strip()
+sys.exit(0 if body == b"OK" else 1)
 PY
     then ok=1; break; fi
     sleep 1
   done
   if [ "$ok" = "1" ]; then
-    say "BOT ONLINE (PID $(cat "$PID_FILE"), health OK). Log: logs/bot.log"
+    say "BOT ONLINE (PID $(cat "$PID_FILE"), Discord terhubung). Log: logs/bot.log"
   else
-    say "WARNING: health belum OK setelah 30s. Cek: bash termux.sh logs"
+    say "WARNING: Discord belum ONLINE setelah 30s. Detail: bash termux.sh status / bash termux.sh logs"
   fi
 }
 
@@ -308,8 +309,21 @@ case "${1:-restart}" in
   start)   is_running && say "Sudah jalan (PID $(cat "$PID_FILE"))" || start_bot ;;
   stop)    stop_bot; say "Bot dimatikan." ;;
   status)  if is_running; then
-             say "RUNNING (PID $(cat "$PID_FILE"))"
-             curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null && printf '\n' || say "health tidak respon"
+             say "SUPERVISOR RUNNING (PID $(cat "$PID_FILE"))"
+             local health
+             health="$(curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null || true)"
+             if [ "$health" = "OK" ]; then
+               say "DISCORD: ONLINE (health OK)"
+             else
+               say "DISCORD: ${health:-tidak respon} (belum terhubung)"
+               curl -fsS "http://127.0.0.1:$PORT/api/status" 2>/dev/null | python3 -c '
+import json,sys
+try:
+    d=json.load(sys.stdin)
+    for k in ("bot_state","bot_user","token_configured","lune_ready","last_error"):
+        if d.get(k): print(f"  {k}: {d[k]}")
+except Exception: pass' || true
+             fi
            else say "STOPPED"; fi ;;
   logs)    tail -n 80 "$LOG_FILE" 2>/dev/null || say "Belum ada log. Jalankan: bash termux.sh restart" ;;
   token)   cmd_token ;;
