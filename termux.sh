@@ -22,9 +22,14 @@ TOKEN_FILE="$DIR/token.txt"
 LUNE_BIN="$DIR/.tools/lune-0.10.5/lune"
 PYLIB="$DIR/deps/_pylib"
 PORT="${PORT:-3000}"
+ORIG_CMD="${1:-restart}"
 
 say() { printf '[termux] %s\n' "$*"; }
 die() { printf '[termux] ERROR: %s\n' "$*" >&2; exit 1; }
+
+file_hash() {
+  sha256sum "$1" 2>/dev/null | awk '{print $1}' || cksum "$1" | awk '{print $1}'
+}
 
 # Di Termux "/tmp" kadang tidak ada / rusak; pilih folder tmp yang benar-benar bisa ditulis.
 pick_tmp_dir() {
@@ -119,8 +124,15 @@ sync_github() {
   branch="$(current_branch)"
   [ -n "$branch" ] || branch="main"
   say "Mengambil update dari GitHub (origin/$branch)..."
+  local before_hash after_hash
+  before_hash="$(file_hash "$0")"
   git fetch origin "$branch" || die "Gagal fetch dari GitHub (cek koneksi/remote)."
   git reset --hard "origin/$branch" >/dev/null
+  after_hash="$(file_hash "$0")"
+  if [ "$before_hash" != "$after_hash" ]; then
+    say "termux.sh diperbarui dari GitHub — memuat ulang skrip baru..."
+    exec bash "$0" "$ORIG_CMD"
+  fi
   ensure_env_file
   say "Sinkron selesai (token.txt, .env, deps/_pylib, log, dan Lune lokal tetap aman)."
 }
@@ -299,7 +311,7 @@ case "${1:-restart}" in
              say "RUNNING (PID $(cat "$PID_FILE"))"
              curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null && printf '\n' || say "health tidak respon"
            else say "STOPPED"; fi ;;
-  logs)    tail -n 80 "${LOG_FILE:-$DIR/logs/bot.log}" ;;
+  logs)    tail -n 80 "$LOG_FILE" 2>/dev/null || say "Belum ada log. Jalankan: bash termux.sh restart" ;;
   token)   cmd_token ;;
   *)       die "Perintah tidak dikenal: $1 (setup|restart|start|stop|status|logs|token)" ;;
 esac
